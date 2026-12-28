@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 const APP = 'http://localhost:8000';
 const KEYCLOAK = 'http://localhost:8080';
 const OIDC = `${KEYCLOAK}/realms/gatepass/protocol/openid-connect`;
-const SHOTS = new URL('../docs/screenshots/', import.meta.url).pathname;
+const SHOTS = new URL('../../docs/screenshots/', import.meta.url).pathname;
 let browser;
 
 before(async () => { browser = await chromium.launch(); });
@@ -125,9 +125,19 @@ test('browser: admin decides a request; desktop and mobile screenshots', async (
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 0, `${name} scrolls sideways`);
     await page.screenshot({ path: `${SHOTS}${name}.png`, fullPage: true });
+    await page.getByRole('link', { name: 'Architecture & How it works' }).click();
+    await page.getByRole('tab', { name: 'Approval' }).click();
+    await page.getByRole('button', { name: 'Next step' }).click();
+    await page.getByText('Step 2 of 4').waitFor();
+    await page.getByText('Requests and decisions are separate records').click();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name} architecture scrolls sideways`);
+    await page.screenshot({ path: `${SHOTS}architecture-${name}.png`, fullPage: true });
+    await page.goto(APP);
+    await page.getByRole('button', { name: 'Approve' }).first().waitFor();
     if (name === 'mobile') {
       await page.getByRole('button', { name: 'Approve' }).first().click();
-      await page.locator('.tag.approved').first().waitFor();
+      await page.locator('#requests .tag.approved').first().waitFor();
+      await page.locator('#audit').getByText('requests:decide').first().waitFor();
     }
     await context.close();
   }

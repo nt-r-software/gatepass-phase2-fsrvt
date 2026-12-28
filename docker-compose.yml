@@ -2,7 +2,7 @@ name: gatepass
 
 x-app: &app
   build: .
-  image: gatepass-app:0.1.0
+  image: gatepass-app:0.2.0
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]

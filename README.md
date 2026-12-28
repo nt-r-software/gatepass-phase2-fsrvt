@@ -1,4 +1,8 @@
-# GatePass 0.1
+# GatePass 0.2 (Phase 2)
+
+Evolution of [nt-r-software/gatepass](https://github.com/nt-r-software/gatepass) (imported at
+`9cfa25e`, Git history preserved). Same product and stack, with a hexagonal core, a deny-by-default
+policy, separate requests and decisions, expiry and an audit trail.
 
 A small portal for **fictitious** documents and access requests, built to show a complete
 local identity flow: Keycloak (OIDC / OAuth 2.0) → backend-for-frontend → Kong Gateway → API.
@@ -23,7 +27,7 @@ Open <http://localhost:8000> (use `localhost`, not `127.0.0.1`: redirect URIs ar
 | User | Password (fake) | Can do |
 | --- | --- | --- |
 | `demo-reader` | `fake-reader-pass` | Read general documents, create and view own requests |
-| `demo-admin` | `fake-admin-pass` | Read all documents and requests, approve or reject |
+| `demo-admin` | `fake-admin-pass` | Read all documents, requests and audit; approve or reject others' requests |
 | `demo-norole` | `fake-norole-pass` | Log in, then receive 403 |
 
 The Keycloak console is at <http://localhost:8080> (`demo-console` / `fake-console-pass`).
@@ -42,7 +46,7 @@ Requires Node.js 22 or later on the host.
 npm ci
 ```
 
-API authorization tests (no Docker needed):
+Unit, port and HTTP contract, and local integration tests (no Docker needed):
 
 ```bash
 npm test
@@ -63,24 +67,23 @@ shortens the realm's token lifespan for a moment to obtain a real expired token,
 
 ### What has been verified
 
-| Check | Where | Evidence |
-| --- | --- | --- |
-| 401: missing, malformed, foreign key, `alg=none`, HS256, wrong issuer or audience, no `exp`, ID token, expired | `test/api.test.js` | Locally signed tokens |
-| 403 / 200 by role, spoofed `X-Roles` ignored, input limits, 503 when keys are unavailable | `test/api.test.js` | Locally signed tokens |
-| 200, 403, tampered and expired tokens issued by Keycloak | `test/e2e.test.js` | Running stack |
-| Kong is in the path, API not published, 413 size limit | `test/e2e.test.js` | Running stack |
-| PKCE required, wrong verifier and foreign redirect URI refused | `test/e2e.test.js` | Running stack |
-| Login, cookie flags, CSRF origin check, logout, session replay, desktop and mobile layout | `test/e2e.test.js` | Headless Chromium |
+| Check | Where |
+| --- | --- |
+| Deny by default, role matrix, maker-checker, expiry boundaries | `test/unit/` |
+| Broken audit log or store, concurrent decisions, no id probing | `test/unit/` |
+| Port contracts and HTTP status mapping | `test/contract/` |
+| Token rejection (401), 403, 503, audit access, expiry over HTTP | `test/integration/` (locally signed tokens) |
+| Keycloak tokens, Kong path, PKCE, cookies, CSRF, logout, desktop and mobile UI | `test/e2e/` (local Compose stack, headless Chromium) |
 
 **Not verified:**
 
-- The image was built in a sandbox behind a TLS-intercepting proxy, so the build step needed an
-  extra CA certificate. The `Dockerfile` exactly as committed has not been built end to end.
+- The image was built in a sandbox behind a TLS-intercepting proxy, with a temporary Dockerfile
+  that adds its CA. The committed `Dockerfile` has not been built as is.
+- The CI workflow has never been run.
 - Browsers other than Chromium, real mobile devices and screen readers.
 - Docker Desktop on macOS or Windows.
-- The rate limit firing (only its headers are checked), load, and behaviour during a Keycloak
-  outage or signing-key rotation.
-- No security audit or dependency scan has been done.
+- The rate limit firing, load, Keycloak outages and signing-key rotation.
+- No security audit or dependency scan.
 
 ## How it works
 
@@ -127,6 +130,43 @@ sequenceDiagram
 - **Two Keycloak addresses:** the issuer is `http://localhost:8080/...` as the browser sees it;
   containers fetch tokens and keys from `http://keycloak:8080`.
 
+## Architecture
+
+The same content is interactive at <http://localhost:8000/architecture>.
+
+```mermaid
+flowchart LR
+    H[HTTP adapter] --> U[Use cases]
+    J[JWT verifier] --> H
+    U --> D[Domain: policy, requests, decisions]
+    U --> P[[Ports]]
+    M[In-memory adapters] -.implement.-> P
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> approved: admin, not the requester
+    pending --> rejected: admin, not the requester
+    pending --> expired: 72 h
+    approved --> expired: 8 h
+```
+
+An approval is a record with a lifetime; it does not yet unlock any document.
+
+| Endpoint | reader | admin |
+| --- | --- | --- |
+| `GET /api/me`, `GET /api/documents` | yes (general documents) | yes |
+| `GET /api/requests` | own | all |
+| `POST /api/requests` | yes | yes |
+| `POST /api/requests/:id/decision` | 403 | yes, except own (403); decided or expired: 409 |
+| `GET /api/audit` | 403 | yes |
+
+Records: [ADR 1, hexagonal core](docs/adr/0001-hexagonal-core.md) ·
+[ADR 2, deny by default](docs/adr/0002-deny-by-default-policy.md) ·
+[ADR 3, requests, decisions and expiry](docs/adr/0003-requests-decisions-expiry.md) ·
+[ADR 4, fail-closed audit](docs/adr/0004-fail-closed-audit.md)
+
 ## Design decisions
 
 | Decision | Why | Alternatives |
@@ -147,10 +187,14 @@ sequenceDiagram
 | Signing key rotated | Unknown key IDs trigger a JWKS refetch, at most every 30 seconds |
 | Logout, disabled user, role change | An access token already issued stays valid until it expires (up to 10 minutes). No introspection or back-channel logout |
 | GatePass session expired | The Keycloak SSO session may still be open (15 minutes idle), so "Log in" can succeed without a password. On a shared computer, log out explicitly |
-| `web` or `api` restarts | Sessions and requests are lost: both are in memory |
+| `web` or `api` restarts | Sessions, requests, decisions and audit are lost: all are in memory |
+| Audit log fails or is full (1000 entries) | State changes answer 503; denials are still denied and may use at most half the log |
 | Kong down | Everything on port 8000 is unavailable |
 
 Other limits:
+
+- Expiry is computed when read; lapsing writes no audit entry. Successful reads are not audited.
+- The audit trail is not tamper-proof, and `failed` entries are best effort.
 
 - Plain HTTP, so `Secure` cookies are off (`COOKIE_SECURE=false`).
 - Cookies are not isolated by port: the browser also sends the GatePass cookie to `localhost:8080`.
@@ -164,7 +208,7 @@ Other limits:
 2. Keycloak in production mode with a managed database, MFA, backups and no imported demo users.
 3. Confidential client; secrets from a secret manager.
 4. Shared, encrypted session store; refresh token rotation; back-channel logout.
-5. Persistent application data with per-record authorization and an audit trail.
+5. Durable adapters for the ports, with a transaction around audit and decision.
 6. Redundant gateway and services, shared rate-limit state, metrics, tracing and alerting.
 7. Digest-pinned images, dependency and image scanning, and a review of Kong's and Keycloak's
    current support policies before choosing versions.
@@ -172,12 +216,16 @@ Other limits:
 ## Layout
 
 ```
-src/        api.js (resource server), web.js (BFF), auth.js (token verification)
-public/     responsive UI, no framework
-kong/       declarative gateway configuration
-keycloak/   demo realm import
-test/       API and end-to-end tests
+src/domain/       policy, request and decision rules (no dependencies)
+src/application/  use cases and port definitions
+src/adapters/     HTTP API, token verification, in-memory storage
+src/api.js        composition root; src/web.js is the BFF
+public/           portal and architecture screen, no framework
+test/             unit, contract, integration, e2e
+docs/adr/         decision records
 ```
+
+CI (`.github/workflows/ci.yml`) is manual (`workflow_dispatch`), runs `npm test` only and deploys nothing.
 
 ## Third-party software
 

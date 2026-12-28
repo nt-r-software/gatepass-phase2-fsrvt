@@ -3,11 +3,11 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { generateKeyPair, exportJWK, SignJWT, UnsecuredJWT } from 'jose';
-import { createApi } from '../src/api.js';
+import { createApi } from '../../src/api.js';
 
 const issuer = 'http://issuer.test/realms/gatepass';
 const audience = 'gatepass-api';
-let keys, otherKeys, jwksServer, api, base;
+let keys, otherKeys, jwksServer, jwksUri, api, base;
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
 
@@ -16,7 +16,8 @@ before(async () => {
   otherKeys = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
   jwksServer = http.createServer((req, res) => res.end(JSON.stringify({ keys: [jwk] })));
-  api = createApi({ issuer, audience, jwksUri: await listen(jwksServer) });
+  jwksUri = await listen(jwksServer);
+  api = createApi({ issuer, audience, jwksUri });
   base = await listen(api);
 });
 after(() => { api.close(); jwksServer.close(); });
@@ -29,8 +30,8 @@ function token({ roles = ['reader'], sub = 'u1', iss = issuer, aud = audience, e
   return jwt.sign(key ?? keys.privateKey);
 }
 
-async function call(path, { bearer, method = 'GET', body, headers = {} } = {}) {
-  const res = await fetch(base + path, {
+async function call(path, { bearer, url = base, method = 'GET', body, headers = {} } = {}) {
+  const res = await fetch(url + path, {
     method,
     headers: { ...headers, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body && JSON.stringify(body),
@@ -102,4 +103,43 @@ test('503, not 401, when the key set cannot be fetched', async () => {
   const res = await fetch(`${await listen(broken)}/api/me`, { headers: { authorization: `Bearer ${await token()}` } });
   assert.equal(res.status, 503);
   broken.close(); down.close();
+});
+
+test('own request cannot be approved; audit is admin-only and records denials', async () => {
+  const boss = await token({ roles: ['admin'], sub: 'boss2' });
+  const reader = await token();
+  const mine = await call('/api/requests', { bearer: boss, method: 'POST', body: { title: 'My own key' } });
+  const self = await call(`/api/requests/${mine.body.id}/decision`, { bearer: boss, method: 'POST', body: { status: 'approved' } });
+  assert.equal(self.status, 403);
+  assert.equal((await call('/api/audit', { bearer: reader })).status, 403);
+  const { entries } = (await call('/api/audit', { bearer: boss })).body;
+  assert.ok(entries.some((e) => e.outcome === 'denied' && e.reason === 'own_request'));
+  assert.ok(entries.some((e) => e.outcome === 'denied' && e.action === 'audit:read'));
+});
+
+test('expiry and failing ports, end to end through HTTP', async () => {
+  let now = Date.now();
+  let auditDown = false;
+  const server = createApi({ issuer, audience, jwksUri }, {
+    clock: () => now,
+    audit: { async append() { if (auditDown) throw new Error('disk'); }, async list() { return []; } },
+  });
+  const url = await listen(server);
+  const bearer = await token({ roles: ['admin'], sub: 'boss3' });
+  const decide = () => call('/api/requests/1/decision', { url, bearer, method: 'POST', body: { status: 'approved' } });
+  const status = async () => (await call('/api/requests', { url, bearer })).body.requests[0].status;
+
+  auditDown = true;
+  assert.deepEqual((await decide()).body, { error: 'audit_unavailable' });
+  assert.equal(await status(), 'pending');
+  auditDown = false;
+  assert.equal((await decide()).body.status, 'approved');
+  now += 8 * 3600_000;
+  assert.equal(await status(), 'expired');
+
+  await call('/api/requests', { url, bearer: await token(), method: 'POST', body: { title: 'Spare key' } });
+  now += 72 * 3600_000;
+  const late = await call('/api/requests/2/decision', { url, bearer, method: 'POST', body: { status: 'approved' } });
+  assert.deepEqual([late.status, late.body.error], [409, 'request_expired']);
+  server.close();
 });

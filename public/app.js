@@ -40,7 +40,12 @@ async function render(isAdmin) {
   }));
   $('requests').replaceChildren(...requests.map((r) => {
     const li = el('li');
-    li.append(el('span', `#${r.id} ${r.title} (${r.requester})`), el('span', r.status, `tag ${r.status}`));
+    const text = el('span', `#${r.id} ${r.title} (${r.requester})`);
+    if (r.expiresAt && r.status !== 'expired') {
+      const what = r.status === 'approved' ? 'Access ends' : 'Lapses';
+      text.append(el('small', `${what} ${new Date(r.expiresAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`));
+    }
+    li.append(text, el('span', r.status, `tag ${r.status}`));
     if (isAdmin && r.status === 'pending') {
       const actions = el('span', '', 'actions');
       for (const [label, status] of [['Approve', 'approved'], ['Reject', 'rejected']]) {
@@ -53,6 +58,19 @@ async function render(isAdmin) {
     return li;
   }));
   if (!requests.length) $('requests').append(el('li', 'No requests yet.'));
+  if (isAdmin) await renderAudit();
+}
+
+async function renderAudit() {
+  const { entries } = await api('audit');
+  $('audit-card').hidden = false;
+  $('audit').replaceChildren(...entries.slice(-10).reverse().map((e) => {
+    const li = el('li');
+    const what = [e.actor, e.action, e.resource, e.reason].filter(Boolean).join(' · ');
+    li.append(el('span', what), el('span', e.outcome, `tag ${e.outcome}`));
+    return li;
+  }));
+  if (!entries.length) $('audit').append(el('li', 'Nothing recorded yet.'));
 }
 
 async function act(isAdmin, path, body) {
@@ -62,7 +80,10 @@ async function act(isAdmin, path, body) {
     await render(isAdmin);
     return true;
   } catch (err) {
-    if (err.status !== 401) notify(`Action failed: ${err.message}`);
+    if (err.status !== 401) {
+      await render(isAdmin).catch(() => {});
+      notify(`Action failed: ${err.message}`);
+    }
     return false;
   }
 }

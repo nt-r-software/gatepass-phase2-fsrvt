@@ -1,4 +1,4 @@
-// Access-token verification: the only place where the API decides who a caller is.
+// Identity adapter: the only place where the API decides who a caller is.
 import { jwtVerify, createRemoteJWKSet, errors } from 'jose';
 
 export class HttpError extends Error {

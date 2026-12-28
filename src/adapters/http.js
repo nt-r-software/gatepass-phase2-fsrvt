@@ -1,4 +1,4 @@
-import { HttpError } from './auth.js';
+import { HttpError } from './jwt-verifier.js';
 
 const BODY_LIMIT = 4096;
 

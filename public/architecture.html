@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GatePass · Architecture &amp; How it works</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/architecture.js" type="module"></script>
+</head>
+<body>
+  <header><strong class="brand">GatePass</strong><a href="/">Back to the portal</a></header>
+  <main>
+    <h1>Architecture &amp; How it works</h1>
+    <section class="card stack">
+      <h2>Follow a flow</h2>
+      <div class="tabs" role="tablist" aria-label="Flows" id="flows"></div>
+      <div class="actors" id="actors" aria-label="Components involved in this step"></div>
+      <p id="detail" aria-live="polite"></p>
+      <div class="controls">
+        <button class="secondary" id="previous">Previous</button>
+        <button id="next">Next step</button>
+        <span id="position"></span>
+      </div>
+      <ol class="steps" id="steps"></ol>
+    </section>
+    <section class="card stack">
+      <h2>Layers</h2>
+      <p><strong>Domain</strong> (policy, requests, decisions, expiry) has no framework imports.
+        <strong>Application</strong> use cases authorize, audit and then change state, through ports.
+        <strong>Adapters</strong> implement HTTP, token verification and in-memory storage. Dependencies point inwards.</p>
+    </section>
+    <section class="card stack">
+      <h2>Trade-offs</h2>
+      <details><summary>Backend-for-frontend, not tokens in the browser</summary><p>JavaScript cannot read the tokens. The cost is a server-side session store.</p></details>
+      <details><summary>The API validates tokens, not only the gateway</summary><p>A misconfigured gateway cannot grant access. The API has to fetch and cache signing keys.</p></details>
+      <details><summary>One deny-by-default policy, not checks in handlers</summary><p>One place to review and test. It is less flexible than a policy engine and changes need a release.</p></details>
+      <details><summary>Requests and decisions are separate records</summary><p>History is never overwritten and status is derived from time. Reading a status means joining two records.</p></details>
+      <details><summary>No audit record, no change</summary><p>A broken or full audit log stops writes. That trades availability for accountability.</p></details>
+      <details><summary>Logout and role changes</summary><p>An issued access token stays valid until it expires, at most 10 minutes. There is no introspection.</p></details>
+      <p>This is a local HTTP-only demo with fictitious data held in memory. It is not production ready.</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -4,8 +4,8 @@ import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import * as oidc from 'openid-client';
-import { HttpError } from './auth.js';
-import { sendJson, readJson } from './http.js';
+import { HttpError } from './adapters/jwt-verifier.js';
+import { sendJson, readJson } from './adapters/http.js';
 
 const {
   PUBLIC_URL = 'http://localhost:8000',
@@ -76,6 +76,8 @@ const assets = {
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
   '/styles.css': ['styles.css', 'text/css'],
+  '/architecture': ['architecture.html', 'text/html'],
+  '/architecture.js': ['architecture.js', 'text/javascript'],
 };
 
 async function route(req, res) {

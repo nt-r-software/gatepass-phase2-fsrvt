@@ -1,14 +1,14 @@
 {
   "name": "gatepass",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/api.test.js",
-    "test:e2e": "node --test --test-concurrency=1 test/e2e.test.js"
+    "test": "node --test test/unit/*.test.js test/contract/*.test.js test/integration/*.test.js",
+    "test:e2e": "node --test --test-concurrency=1 test/e2e/e2e.test.js"
   },
   "dependencies": {
     "jose": "6.3.1",
