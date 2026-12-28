@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GatePass</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <strong class="brand">GatePass</strong>
+    <div id="account" hidden>
+      <span id="who"></span>
+      <form method="post" action="/auth/logout"><button class="secondary">Log out</button></form>
+    </div>
+  </header>
+  <main>
+    <p id="notice" role="status" hidden></p>
+    <section id="anonymous" class="card" hidden>
+      <h1>Documents and access requests</h1>
+      <p>A local demo portal. Everything in it is fictional.</p>
+      <a class="button" href="/auth/login">Log in</a>
+    </section>
+    <div id="portal" hidden>
+      <section class="card">
+        <h2>Documents</h2>
+        <ul id="documents"></ul>
+      </section>
+      <section class="card">
+        <h2 id="requests-title">My requests</h2>
+        <form id="new-request">
+          <label for="title">New request</label>
+          <input id="title" name="title" required minlength="3" maxlength="120" placeholder="What do you need access to?">
+          <button>Submit</button>
+        </form>
+        <ul id="requests"></ul>
+      </section>
+    </div>
+    <details class="card" id="architecture">
+      <summary>How it works &amp; design decisions</summary>
+      <h2>Identity flow</h2>
+      <ol>
+        <li>Browser → Kong → web backend: start an Authorization Code flow with PKCE, state and nonce.</li>
+        <li>Keycloak authenticates the user and returns a one-time authorization code.</li>
+        <li>The backend exchanges the code, verifies the ID token and keeps tokens server-side. The browser only receives an opaque HttpOnly session cookie.</li>
+        <li>Kong routes API requests; the API verifies the signed access token using JWKS, issuer, audience, expiry and roles.</li>
+      </ol>
+      <h2>Why this design?</h2>
+      <p><strong>Keycloak versus custom login:</strong> use standard OIDC and existing identity management rather than implementing authentication from scratch.</p>
+      <p><strong>Kong versus direct API:</strong> centralize routing and request controls. Authorization still belongs to the API; a misconfigured gateway must not grant access.</p>
+      <p><strong>Backend-for-frontend versus browser tokens:</strong> keep access tokens out of JavaScript-readable storage. The trade-off is a server-side session store.</p>
+      <h2>Failure cases and limits</h2>
+      <p>Invalid or expired tokens receive 401; missing roles receive 403; unavailable signing keys receive 503. These responses fail closed. Logout clears the local session, but issued access tokens can remain valid until expiration.</p>
+      <p>This is an HTTP-only local demonstration. Production would require TLS, secure cookies, a durable encrypted store, audit logging, secret management and a proper security review.</p>
+    </details>
+  </main>
+</body>
+</html>

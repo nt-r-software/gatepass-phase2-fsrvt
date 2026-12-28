@@ -1,0 +1,36 @@
+_format_version: "3.0"
+
+services:
+  - name: web
+    url: http://web:3000
+    routes:
+      - name: web
+        paths: ["/"]
+        strip_path: false
+  - name: api
+    url: http://api:3001
+    read_timeout: 5000
+    routes:
+      - name: api
+        paths: ["/api"]
+        strip_path: false
+
+plugins:
+  # Per client IP, held in this node's memory.
+  - name: rate-limiting
+    config:
+      minute: 300
+      policy: local
+  - name: request-size-limiting
+    config:
+      allowed_payload_size: 8
+      size_unit: kilobytes
+  - name: correlation-id
+    config:
+      header_name: X-Request-ID
+      echo_downstream: true
+  # Defence in depth: the API ignores these anyway.
+  - name: request-transformer
+    config:
+      remove:
+        headers: [X-User, X-Roles, X-Userinfo, X-Authenticated-Userid, X-Consumer-Username]

@@ -1,0 +1,72 @@
+name: gatepass
+
+x-app: &app
+  build: .
+  image: gatepass-app:0.1.0
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  keycloak:
+    image: keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # Fictitious, local-only console credentials.
+      KC_BOOTSTRAP_ADMIN_USERNAME: demo-console
+      KC_BOOTSTRAP_ADMIN_PASSWORD: fake-console-pass
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/gatepass-realm.json:/opt/keycloak/data/import/gatepass-realm.json:ro
+    ports: ["127.0.0.1:8080:8080"]
+    networks: [edge, backend]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  api:
+    <<: *app
+    command: ["node", "src/api.js"]
+    environment:
+      OIDC_ISSUER: http://localhost:8080/realms/gatepass
+      OIDC_AUDIENCE: gatepass-api
+      OIDC_JWKS_URI: http://keycloak:8080/realms/gatepass/protocol/openid-connect/certs
+    # Not published, and on a network the web service cannot reach: only Kong can.
+    networks: [backend]
+    depends_on:
+      keycloak: { condition: service_healthy }
+
+  web:
+    <<: *app
+    command: ["node", "src/web.js"]
+    networks: [edge]
+    depends_on:
+      keycloak: { condition: service_healthy }
+
+  kong:
+    image: kong:3.9
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_ADMIN_LISTEN: "off"
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+    volumes:
+      - ./kong/kong.yml:/kong/kong.yml:ro
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [edge, backend]
+    depends_on: [web, api]
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+networks:
+  edge:
+  backend:
